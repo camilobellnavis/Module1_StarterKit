@@ -51,47 +51,112 @@ def declare_topology(channel: pika.adapters.blocking_connection.BlockingChannel)
 
     # ── Exchanges ─────────────────────────────────────────────────────────────
 
-    # TODO 1: Declare EXCHANGE_TELEMETRY as a durable topic exchange
-    # channel.exchange_declare(...)
-    raise NotImplementedError("TODO 1: declare iot.telemetry exchange")
+    # Main topic exchange for all sensor telemetry
+    channel.exchange_declare(
+        exchange=EXCHANGE_TELEMETRY,
+        exchange_type="topic",
+        durable=True,
+    )
 
-    # TODO 2: Declare EXCHANGE_DLX as a durable direct exchange
-    raise NotImplementedError("TODO 2: declare iot.dlx exchange")
+    # Direct exchange used as Dead Letter Exchange
+    channel.exchange_declare(
+        exchange=EXCHANGE_DLX,
+        exchange_type="direct",
+        durable=True,
+    )
 
-    # ── Dead Letter Queue (declare before queues that reference it) ────────────
+    # ── Dead Letter Queue ─────────────────────────────────────────────────────
 
-    # TODO 3: Declare QUEUE_DLX as a durable queue (no special arguments needed)
-    raise NotImplementedError("TODO 3: declare dead-letter-queue")
+    channel.queue_declare(
+        queue=QUEUE_DLX,
+        durable=True,
+    )
 
-    # TODO 4: Bind QUEUE_DLX to EXCHANGE_DLX with routing_key="dead"
-    raise NotImplementedError("TODO 4: bind dead-letter-queue to iot.dlx")
+    channel.queue_bind(
+        queue=QUEUE_DLX,
+        exchange=EXCHANGE_DLX,
+        routing_key="dead",
+    )
 
-    # ── Application Queues ────────────────────────────────────────────────────
+    # ── Alerts Queue ──────────────────────────────────────────────────────────
+    # Receives messages whose routing key ends in .critical
+    # Example: factory.line1.temperature.critical
 
-    # TODO 5: Declare QUEUE_ALERTS — durable, bound to EXCHANGE_TELEMETRY with key "#.critical"
-    # Arguments: none required
-    raise NotImplementedError("TODO 5: declare and bind alerts-queue")
+    channel.queue_declare(
+        queue=QUEUE_ALERTS,
+        durable=True,
+    )
 
-    # TODO 6: Declare QUEUE_TEMPERATURE — durable, with:
-    #   x-message-ttl: 60000 (60 seconds)
-    #   x-dead-letter-exchange: EXCHANGE_DLX
-    #   x-dead-letter-routing-key: "dead"
-    # Bind to EXCHANGE_TELEMETRY with key "*.*.temperature"
-    raise NotImplementedError("TODO 6: declare and bind temperature-queue")
+    channel.queue_bind(
+        queue=QUEUE_ALERTS,
+        exchange=EXCHANGE_TELEMETRY,
+        routing_key="#.critical",
+    )
 
-    # TODO 7: Declare QUEUE_ALL — durable, with:
-    #   x-max-length: 10000
-    #   x-overflow: "dead-letter"
-    #   x-dead-letter-exchange: EXCHANGE_DLX
-    # Bind to EXCHANGE_TELEMETRY with key "factory.#"
-    raise NotImplementedError("TODO 7: declare and bind all-telemetry-queue")
+    # ── Temperature Queue ─────────────────────────────────────────────────────
+    # Receives normal temperature readings:
+    # factory.line1.temperature
+    # factory.line2.temperature
+    #
+    # Messages expire after 60 seconds and go to the DLX.
 
-    # TODO 8: Declare QUEUE_LINE1 — durable, no special arguments
-    # Bind to EXCHANGE_TELEMETRY with key "factory.line1.#"
-    raise NotImplementedError("TODO 8: declare and bind line1-queue")
+    channel.queue_declare(
+        queue=QUEUE_TEMPERATURE,
+        durable=True,
+        arguments={
+            "x-message-ttl": 60000,
+            "x-dead-letter-exchange": EXCHANGE_DLX,
+            "x-dead-letter-routing-key": "dead",
+        },
+    )
+
+    channel.queue_bind(
+        queue=QUEUE_TEMPERATURE,
+        exchange=EXCHANGE_TELEMETRY,
+        routing_key="*.*.temperature",
+    )
+
+    # ── All Telemetry Queue ───────────────────────────────────────────────────
+    # Receives all factory messages.
+    # If the queue overflows or a consumer NACKs a message with requeue=False,
+    # the message is dead-lettered to iot.dlx using routing key "dead".
+
+    channel.queue_declare(
+        queue=QUEUE_ALL,
+        durable=True,
+        arguments={
+            "x-max-length": 10000,
+            "x-overflow": "drop-head",
+            "x-dead-letter-exchange": EXCHANGE_DLX,
+            "x-dead-letter-routing-key": "dead",
+        },
+    )
+
+    channel.queue_bind(
+        queue=QUEUE_ALL,
+        exchange=EXCHANGE_TELEMETRY,
+        routing_key="factory.#",
+    )
+
+    # ── Line 1 Queue ──────────────────────────────────────────────────────────
+    # Receives only line1 messages:
+    # factory.line1.temperature
+    # factory.line1.vibration
+    # factory.line1.power
+    # factory.line1.temperature.critical
+
+    channel.queue_declare(
+        queue=QUEUE_LINE1,
+        durable=True,
+    )
+
+    channel.queue_bind(
+        queue=QUEUE_LINE1,
+        exchange=EXCHANGE_TELEMETRY,
+        routing_key="factory.line1.#",
+    )
 
     log.info("Topology declared successfully")
-
 
 def setup() -> None:
     """Connect to RabbitMQ and declare the full topology."""
