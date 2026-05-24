@@ -51,7 +51,19 @@ class SmartFactoryConsumer:
             with auto_ack=False
         """
         # TODO: implement this method
-        raise NotImplementedError
+        self._connection = pika.BlockingConnection(get_connection_params())
+        self._channel = self._connection.channel()
+
+        self._channel.basic_qos(
+            prefetch_count=PREFETCH_COUNT,
+            global_qos=False,
+        )
+
+        self._channel.basic_consume(
+            queue=QUEUE_ALL,
+            on_message_callback=self.on_message,
+            auto_ack=False,
+        )
 
     # ── Message Handler ────────────────────────────────────────────────────────
 
@@ -81,7 +93,51 @@ class SmartFactoryConsumer:
           4. Every DLX_POLL_EVERY seconds, call _poll_dlx()
         """
         # TODO: implement this method
-        pass
+        routing_key = method.routing_key
+        tag = method.delivery_tag
+
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except Exception as exc:
+            log.error(
+                "Invalid JSON; NACK tag=%s key=%s error=%s",
+                tag,
+                routing_key,
+                exc,
+            )
+            channel.basic_nack(delivery_tag=tag, requeue=False)
+            self._failed += 1
+            return
+
+        if routing_key.endswith(".critical"):
+            self._print_critical_alert(routing_key, payload)
+            self._alerts_seen += 1
+            channel.basic_ack(delivery_tag=tag)
+            self._processed += 1
+
+        elif random.random() < FAILURE_RATE:
+            channel.basic_nack(delivery_tag=tag, requeue=False)
+            log.warning(
+                "NACK (simulated failure) tag=%s key=%s",
+                tag,
+                routing_key,
+            )
+            self._failed += 1
+
+        else:
+            channel.basic_ack(delivery_tag=tag)
+            log.info(
+                "[PROCESSED] %s  val=%s  tag=%s",
+                routing_key,
+                payload.get("value"),
+                tag,
+            )
+            self._processed += 1
+
+        now = time.time()
+        if now - self._last_dlx_poll >= DLX_POLL_EVERY:
+            self._poll_dlx()
+            self._last_dlx_poll = now
 
     def _print_critical_alert(self, routing_key: str, payload: dict) -> None:
         """
@@ -94,7 +150,11 @@ class SmartFactoryConsumer:
           ╚══════════════════════════════════════╝
         """
         # TODO: implement this method
-        pass
+        print("╔══════════════════════════════════════╗")
+        print(f"║  ⚠ CRITICAL ALERT — {routing_key}")
+        print(f"║  Temperature: {payload.get('value')}°C")
+        print(f"║  Timestamp:   {payload.get('timestamp')}")
+        print("╚══════════════════════════════════════╝")
 
     # ── DLX Inspector ─────────────────────────────────────────────────────────
 
@@ -118,7 +178,42 @@ class SmartFactoryConsumer:
               since we're in the same thread.
         """
         # TODO: implement this method
-        pass
+        inspected = 0
+
+        while True:
+            method, properties, body = self._channel.basic_get(
+                QUEUE_DLX,
+                auto_ack=True,
+            )
+
+            if method is None:
+                break
+
+            inspected += 1
+
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except Exception:
+                payload = {
+                    "raw": body.decode("utf-8", errors="replace")
+                }
+
+            x_death = []
+            if properties and properties.headers:
+                x_death = properties.headers.get("x-death", [])
+
+            death = x_death[0] if x_death else {}
+
+            print(f"[DEAD LETTER] routing_key={method.routing_key}")
+            print(f"  Original queue: {death.get('queue', '?')}")
+            print(f"  Death reason:   {death.get('reason', '?')}")
+            print(f"  Death count:    {death.get('count', '?')}")
+            print(f"  Value:          {payload.get('value', '?')}")
+
+        log.info(
+            "DLX poll complete — %d dead-lettered messages inspected",
+            inspected,
+        )
 
     # ── Run ────────────────────────────────────────────────────────────────────
 

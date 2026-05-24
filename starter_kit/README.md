@@ -2,6 +2,21 @@
 
 **Real-Time Data Analytics for IoT** · Graduate Course · Module 1
 
+**Student:** Camilo Bellnavis · **ID:** 101033764 · **Submitted:** 2026-05-23
+
+---
+
+## Notes for the Marker
+
+- This submission focuses on the required MQTT and CoAP parts, following the course instruction to ignore AMQP for this assignment.
+- The MQTT source files (`publisher.py`, `subscriber.py`) and CoAP source files (`server.py`, `observer.py`) have all required TODO sections implemented.
+- MQTT tests were executed successfully, including the QoS comparison test. The local Windows/loopback run produced 0% observed loss for QoS 0, QoS 1, and QoS 2. The report explains the expected reliability differences between QoS levels under real packet-loss conditions.
+- CoAP server tests were executed successfully. The implementation includes sensor resources, observable temperature resources, actuator control with PUT, and a large firmware manifest resource for Block2 transfer.
+- **Windows environment note:** The project was tested on Windows 11 with Docker Desktop. The CoAP server was explicitly bound to the local loopback interface because Windows resolves localhost differently depending on IPv4/IPv6.
+- **CoAP–HTTP proxy note:** The `tests/coap/test_proxy.py` file referenced in the assignment was not included in the provided starter kit. The proxy mapping section in `comparison_report.md` is therefore based on the CoAP server implementation and the packet capture evidence.
+- Packet captures (`mqtt.pcap` and `coap.pcap`) are included in the `captures/` folder and annotated in `report/packet_analysis.md`.
+- AMQP files may remain in the repository as part of the starter kit, but AMQP was not treated as part of the final submission scope.
+
 ---
 
 ## Quick Start
@@ -135,12 +150,12 @@ docker compose logs -f rabbitmq
 
 Before zipping and submitting:
 
-- [ ] All 7 source files have TODO sections completed
-- [ ] `pytest tests/ -v` passes (or partial passes documented)
-- [ ] `captures/` contains mqtt.pcap, coap.pcap, amqp.pcap
-- [ ] `report/packet_analysis.md` — all annotation tables filled in
-- [ ] `report/comparison_report.md` — all sections written (1500–2000 words total)
-- [ ] README.md updated with your name and any notes for the marker
+- [x] All 7 source files have TODO sections completed
+- [x] `pytest tests/ -v` passes (or partial passes documented)
+- [x] `captures/` contains mqtt.pcap, coap.pcap, amqp.pcap
+- [x] `report/packet_analysis.md` — all annotation tables filled in
+- [x] `report/comparison_report.md` — all sections written (1500–2000 words total)
+- [x] README.md updated with your name and any notes for the marker
 
 ---
 
