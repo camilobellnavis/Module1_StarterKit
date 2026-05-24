@@ -58,7 +58,13 @@ class SmartFactoryProducer:
               confirm_delivery() with the blocking adapter.
         """
         # TODO: implement this method
-        raise NotImplementedError
+        self._connection = pika.BlockingConnection(get_connection_params())
+        self._channel = self._connection.channel()
+
+        self._channel.confirm_delivery()
+        self._channel.add_on_return_callback(self.on_return)
+
+        log.info("AMQP producer connected; publisher confirms enabled")
 
     def disconnect(self) -> None:
         if self._connection and not self._connection.is_closed:
@@ -78,7 +84,15 @@ class SmartFactoryProducer:
           - If NACK: log "CONFIRM nack (LOST) delivery_tag={tag}" at WARNING level
         """
         # TODO: implement this callback
-        pass
+        tag = getattr(method_frame.method, "delivery_tag", None)
+        method_name = method_frame.method.NAME.lower()
+
+        if "ack" in method_name:
+            log.info("CONFIRM ack delivery_tag=%s", tag)
+            self._confirmed += 1
+            self._unconfirmed.discard(tag)
+        else:
+            log.warning("CONFIRM nack (LOST) delivery_tag=%s", tag)
 
     def on_return(self, channel, method, properties, body) -> None:
         """
@@ -86,7 +100,11 @@ class SmartFactoryProducer:
         Log: "RETURNED (no route): routing_key={method.routing_key} reply={method.reply_text}"
         """
         # TODO: implement this callback
-        pass
+        log.warning(
+            "RETURNED (no route): routing_key=%s reply=%s",
+            method.routing_key,
+            method.reply_text,
+        )
 
     # ── Routing Key ────────────────────────────────────────────────────────────
 
@@ -102,7 +120,10 @@ class SmartFactoryProducer:
             factory.line2.vibration
         """
         # TODO: implement this method
-        raise NotImplementedError
+        if sensor == "temperature" and value > CRITICAL_THRESHOLD:
+            return f"factory.{line}.temperature.critical"
+
+        return f"factory.{line}.{sensor}"
 
     # ── Publishing ─────────────────────────────────────────────────────────────
 
@@ -124,7 +145,72 @@ class SmartFactoryProducer:
           - Return the payload dict
         """
         # TODO: implement this method
-        raise NotImplementedError
+        if self._channel is None:
+            raise RuntimeError("Producer is not connected")
+
+        cfg = SENSOR_CONFIG[sensor]
+
+        value = round(cfg["base"] + random.gauss(0, cfg["noise"]), 3)
+
+        if sensor == "temperature" and random.random() < 0.05:
+            value = round(random.uniform(86.0, 95.0), 3)
+
+        seq = self._published + 1
+
+        payload = {
+            "value": value,
+            "unit": cfg["unit"],
+            "line": line,
+            "sensor": sensor,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "seq": seq,
+        }
+
+        routing_key = self._routing_key(line, sensor, value)
+        delivery_mode = 2 if cfg["persistent"] else 1
+
+        properties = pika.BasicProperties(
+            content_type="application/json",
+            delivery_mode=delivery_mode,
+            expiration="60000",
+            timestamp=int(time.time()),
+        )
+
+        self._published += 1
+        delivery_tag = self._published
+        self._unconfirmed.add(delivery_tag)
+
+        try:
+            published = self._channel.basic_publish(
+                exchange=EXCHANGE_TELEMETRY,
+                routing_key=routing_key,
+                body=json.dumps(payload).encode("utf-8"),
+                properties=properties,
+                mandatory=True,
+            )
+
+            if published is False:
+                log.warning("CONFIRM nack (LOST) delivery_tag=%s", delivery_tag)
+            else:
+                self._confirmed += 1
+                self._unconfirmed.discard(delivery_tag)
+                log.info("CONFIRM ack delivery_tag=%s", delivery_tag)
+
+        except pika.exceptions.UnroutableError:
+            log.warning("Message unroutable: key=%s", routing_key)
+
+        except pika.exceptions.NackError:
+            log.warning("CONFIRM nack (LOST) delivery_tag=%s", delivery_tag)
+
+        log.info(
+            "[%s]  val=%.2f %s  delivery_mode=%d",
+            routing_key,
+            value,
+            cfg["unit"],
+            delivery_mode,
+        )
+
+        return payload
 
     # ── Main Loop ──────────────────────────────────────────────────────────────
 
